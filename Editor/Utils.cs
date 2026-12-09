@@ -3,6 +3,7 @@ using System.IO;
 using System.Diagnostics;
 using System.Linq;
 using System.Collections.Generic;
+using System.Text;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
@@ -53,6 +54,16 @@ namespace NvimUnity
 
         public static string GetNeovimPath()
         {
+            // 1) Explicit user configuration wins (config.json -> "neovim_path").
+            string configured = NeovimEditor.GetConfiguredNeovimPath();
+            if (!string.IsNullOrEmpty(configured) && File.Exists(configured))
+                return configured;
+
+            // 2) Environment variable, handy for CI / portable installs.
+            string fromEnv = Environment.GetEnvironmentVariable("NVIM_PATH");
+            if (!string.IsNullOrEmpty(fromEnv) && File.Exists(fromEnv))
+                return fromEnv;
+
 #if UNITY_EDITOR_WIN
             string path = @"C:\Program Files\Neovim\bin\nvim.exe";
             if (File.Exists(path))
@@ -122,6 +133,42 @@ namespace NvimUnity
 #else
             return launcherPath;
 #endif
+        }
+
+        /// <summary>
+        /// Never-null variant of <see cref="GetLauncherPath"/>.
+        ///
+        /// Unity's CodeEditor.AddIfPathExists() does a Dictionary.ContainsKey(path) on the
+        /// Installation.Path we hand it. A null key throws ArgumentNullException, which
+        /// either spams the console or hard-locks the Preferences window
+        /// (upstream issues #39 / #41). Always return a usable string instead.
+        /// </summary>
+        public static string GetLauncherPathOrFallback()
+        {
+            string path = GetLauncherPath();
+
+            if (!string.IsNullOrEmpty(path))
+                return path;
+
+#if UNITY_EDITOR_WIN
+            // Point at the canonical install location even when nothing is there yet.
+            // Unity only needs a non-null key; a missing path simply won't be offered.
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                "NvimUnity", "NvimUnity.exe");
+#else
+            return "/usr/local/bin/nvimunity";
+#endif
+        }
+
+        /// <summary>
+        /// True when the launcher was actually found on disk. Use this before acting on the
+        /// path returned by <see cref="GetLauncherPathOrFallback"/>.
+        /// </summary>
+        public static bool LauncherExists()
+        {
+            string path = GetLauncherPath();
+            return !string.IsNullOrEmpty(path) && File.Exists(path);
         }
 
         public static void EnsureLauncherExecutable()
@@ -196,6 +243,36 @@ namespace NvimUnity
         public static bool ExistsOnPath(string fileName)
         {
             return GetFullPath(fileName) != null;
+        }
+
+        /// <summary>
+        /// Escapes a path for use inside a Vim Ex command (the ":e" argument).
+        ///
+        /// Without this, a path containing spaces ("Test project 2") is split into several
+        /// filenames by the remote nvim instance and the file never opens.
+        ///
+        /// Backslashes are deliberately NOT escaped: on Windows they are the path separator,
+        /// and Vim's Ex parser already treats a backslash before an ordinary character as a
+        /// literal. Escaping them would turn D:\Unity into D:\\Unity and break the path.
+        /// </summary>
+        public static string EscapeVimPath(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return path;
+
+            // Only characters that would actually terminate or split the Ex argument.
+            // '|' starts a new command, '"' starts a comment, and whitespace splits args.
+            const string specials = " \t\"|";
+
+            var sb = new StringBuilder(path.Length + 8);
+            foreach (char c in path)
+            {
+                if (specials.IndexOf(c) >= 0)
+                    sb.Append('\\');
+                sb.Append(c);
+            }
+
+            return sb.ToString();
         }
 
         public static string GetFullPath(string fileName)

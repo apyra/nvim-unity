@@ -57,9 +57,53 @@ namespace NvimUnity
                         preferredTerminal = newSelection;
                         EditorPrefs.SetString("NvimUnity_PreferredTerminal", preferredTerminal);
                     }
+
+                    EditorGUILayout.Space();
+                    EditorGUILayout.LabelField("Neovim Binary", EditorStyles.boldLabel);
+
+                    EditorGUILayout.HelpBox(
+                        "Leave empty to auto-detect nvim. Set this if nvim is installed in a " +
+                        "non-standard location or you have several nvim binaries.",
+                        MessageType.None);
+
+                    string current = NeovimEditor.GetConfiguredNeovimPath();
+
+                    EditorGUILayout.BeginHorizontal();
+                    string edited = EditorGUILayout.TextField("Neovim Path", current);
+                    if (GUILayout.Button("Browse...", GUILayout.Width(90)))
+                    {
+                        string startDir = string.IsNullOrEmpty(current)
+                            ? ""
+                            : System.IO.Path.GetDirectoryName(current);
+
+                        string picked = EditorUtility.OpenFilePanel("Select nvim executable", startDir, "exe");
+                        if (!string.IsNullOrEmpty(picked))
+                            edited = picked;
+                    }
+                    EditorGUILayout.EndHorizontal();
+
+                    if (edited != current)
+                        NeovimEditor.SetConfiguredNeovimPath(edited.Trim());
+
+                    // Show what will actually be used, so misconfiguration is visible immediately.
+                    string resolved = Utils.GetNeovimPath();
+                    bool resolvedExists = System.IO.File.Exists(resolved);
+
+                    EditorGUILayout.LabelField("Resolved", resolved);
+                    if (!resolvedExists)
+                    {
+                        EditorGUILayout.HelpBox(
+                            $"'{resolved}' was not found. Open-on-script will fail until this points at a real nvim binary.",
+                            MessageType.Warning);
+                    }
+
+                    EditorGUILayout.Space();
+
+                    if (GUILayout.Button("Regenerate Project Files"))
+                        NeovimEditor.SyncAllStatic();
                 },
 
-                keywords = new HashSet<string>(new[] { "Neovim", "Terminal", "Editor" })
+                keywords = new HashSet<string>(new[] { "Neovim", "Terminal", "Editor", "Path" })
             };
         }
 

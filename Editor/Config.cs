@@ -9,6 +9,11 @@ namespace NvimUnity
     public class Config
     {
         public string last_project = "";
+
+        // Empty means "auto-detect" (see Utils.GetNeovimPath). Set this when nvim is
+        // installed somewhere unusual, or when you have several nvim binaries around.
+        public string neovim_path = "";
+
         public void MergeMissingDefaults(Config defaults) { }
     }
 

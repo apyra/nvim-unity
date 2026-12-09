@@ -16,7 +16,59 @@ namespace NvimUnity
     public static class Project
     {
         private static string ProjectRoot => NeovimEditor.RootFolder;
-        private static string TemplatesPath => Utils.NormalizePath(Path.GetFullPath("Packages/com.apyra.nvim-unity/Editor/Templates"));
+
+        // Upstream hardcoded "Packages/com.apyra.nvim-unity/Editor/Templates", which only
+        // resolves for embedded/local packages. A git-URL package lives in
+        // Library/PackageCache/com.apyra.nvim-unity@<hash>/ instead, so every
+        // "Regenerate project files" failed with "Missing template.sln" / "Template not found".
+        private static string TemplatesPath => ResolveTemplatesPath();
+
+        private static string _templatesPath;
+        private static bool _templatesPathResolved;
+
+        private static string ResolveTemplatesPath()
+        {
+            if (_templatesPathResolved)
+                return _templatesPath;
+
+            _templatesPathResolved = true;
+
+            // 1) Ask Unity where this package actually lives. Works for git URL, local path,
+            //    embedded and tarball installs alike.
+            var packageInfo = UnityEditor.PackageManager.PackageInfo.FindForAssembly(
+                typeof(Project).Assembly);
+
+            if (packageInfo != null && !string.IsNullOrEmpty(packageInfo.resolvedPath))
+            {
+                string fromPackage = Path.Combine(packageInfo.resolvedPath, "Editor", "Templates");
+                if (Directory.Exists(fromPackage))
+                {
+                    _templatesPath = Utils.NormalizePath(fromPackage);
+                    return _templatesPath;
+                }
+            }
+
+            // 2) Fall back to scanning PackageCache for any version hash.
+            string packageCache = Path.Combine(ProjectRoot, "Library", "PackageCache");
+            if (Directory.Exists(packageCache))
+            {
+                var match = Directory.GetDirectories(packageCache, "com.apyra.nvim-unity*")
+                    .Select(dir => Path.Combine(dir, "Editor", "Templates"))
+                    .FirstOrDefault(Directory.Exists);
+
+                if (!string.IsNullOrEmpty(match))
+                {
+                    _templatesPath = Utils.NormalizePath(match);
+                    return _templatesPath;
+                }
+            }
+
+            // 3) Last resort: the original hardcoded path (embedded package layout).
+            _templatesPath = Utils.NormalizePath(
+                Path.GetFullPath("Packages/com.apyra.nvim-unity/Editor/Templates"));
+
+            return _templatesPath;
+        }
 
         private static string csprojPath;
         private static HashSet<string> toCompile = new HashSet<string>(); 
@@ -90,10 +142,12 @@ namespace NvimUnity
                     //if (!Utils.ExistsOnPath("dotnet"))
                       //  throw new FileNotFoundException("dotnet not found on path, and is required!");
 
+                    // Quote both paths: project names containing spaces (e.g. "Test project 2")
+                    // previously broke this command (upstream issue #11).
                     var psi = new ProcessStartInfo
                     {
                             FileName = "dotnet",
-                            Arguments = $"sln {slnOutputPath} add {csprojPath}",
+                            Arguments = $"sln \"{slnOutputPath}\" add \"{csprojPath}\"",
                             UseShellExecute = false,
                             CreateNoWindow = true,
                     };

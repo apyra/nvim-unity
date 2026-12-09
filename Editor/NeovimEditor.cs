@@ -49,6 +49,27 @@ namespace NvimUnity
             }
         }
 
+        /// <summary>
+        /// User-configured nvim binary path from config.json, or empty for auto-detect.
+        /// </summary>
+        public static string GetConfiguredNeovimPath()
+        {
+            return config?.neovim_path ?? "";
+        }
+
+        /// <summary>
+        /// Stores a custom nvim path. Pass null or empty to go back to auto-detection.
+        /// </summary>
+        public static void SetConfiguredNeovimPath(string path)
+        {
+            if (config == null)
+                config = ConfigManager.LoadConfig();
+
+            config.neovim_path = path ?? "";
+            needSaveConfig = true;
+            Save();
+        }
+
         public bool OpenProject(string path, int line, int column)
         {
             if (string.IsNullOrEmpty(path))
@@ -119,7 +140,10 @@ namespace NvimUnity
         {
             try
             {
-                string cmd = $"<CMD>e +{line} {filePath}<CR>";
+                // Escape the path so spaces and other Ex-special characters survive the trip
+                // to the remote nvim instance. Previously a path like "Test project 2" was
+                // split into several filenames and the file never opened.
+                string cmd = $"<CMD>e +{line} {Utils.EscapeVimPath(filePath)}<CR>";
                 string nvimArgs = $"--server {Socket} --remote-send \"{cmd}\"";
                 string nvimPath = Utils.GetNeovimPath();
 
@@ -169,11 +193,23 @@ namespace NvimUnity
             new CodeEditor.Installation
             {
                 Name = EditorName,
-                Path = Utils.GetLauncherPath()
+                // Must never be null: Unity's CodeEditor.AddIfPathExists() calls
+                // Dictionary.ContainsKey(path) and throws ArgumentNullException on a null key,
+                // which breaks / hangs the Preferences window (upstream issues #39 / #41).
+                Path = Utils.GetLauncherPathOrFallback()
             }
         };
 
         public void SyncAll()
+        {
+            AssetDatabase.Refresh();
+            Project.GenerateAll();
+        }
+
+        /// <summary>
+        /// Static entry point for UI that has no NeovimEditor instance handy.
+        /// </summary>
+        public static void SyncAllStatic()
         {
             AssetDatabase.Refresh();
             Project.GenerateAll();
@@ -214,7 +250,7 @@ namespace NvimUnity
                 installation = new CodeEditor.Installation
                 {
                     Name = EditorName,
-                    Path = Utils.GetLauncherPath()
+                    Path = Utils.GetLauncherPathOrFallback()
                 };
                 return true;
             }
